@@ -8,10 +8,12 @@ import HomeView from './HomeView';
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://ai-issue.com';
 
 // ホームの鮮度は collect/migrate-* からの**オンデマンド再検証**（revalidatePath、各route参照）
-// が担うため、時間ベースの再生成は安全網として1時間に1回で十分。これで ISR Writes を大きく削減。
-// （Vercel無料枠20万/月。以前60秒→3ロケール×毎分再生成で月13万超に達し上限に到達した。
-//  60秒→600秒で緩和し、オンデマンド導入後はさらに3600秒へ。新着は revalidatePath で即反映される）
-export const revalidate = 3600;
+// が担うため、時間ベースの再生成は「安全網」に過ぎず、極力長くしてよい。
+// （Vercel無料枠 ISR Writes 20万/月。Observability で計測すると **ホーム1回の再生成 ≈ 125 write units**
+//  と非常に重く、Next16のセグメントキャッシュ構成のため時間ベース(1時間×3ロケール)だけで
+//  月約15万 units に達し上限に迫っていた。オンデマンドで新着は即反映されるので、時間ベースは
+//  24時間に1回まで延ばして ISR Writes をほぼ排除する。60秒→600→3600→86400 と段階的に緩和。）
+export const revalidate = 86400;
 
 // ホームの言語別タイトル/説明（共有カード・OG・検索用）。
 const HOME_META: Record<Language, { title: string; description: string }> = {

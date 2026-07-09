@@ -4,8 +4,10 @@ import { LOCALES } from '@/lib/i18n';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || 'https://ai-issue.com';
 
-// 1時間ごとに再生成（記事が増えるため）
-export const revalidate = 3600;
+// 記事が増えるたびに再生成したいが、ISR Writes 節約のため6時間ごとに緩和。
+// （検索エンジンは sitemap を随時再クロールするため即時性は不要。ホーム同様、時間ベースの
+//  再生成は ISR Writes を消費するので長めに。詳細は app/[lang]/page.tsx のコメント参照）
+export const revalidate = 21600;
 
 // 1つのパスを全ロケール分のエントリ＋hreflang alternatesに展開。
 function localizedEntries(path: string, lastModified: Date): MetadataRoute.Sitemap {
