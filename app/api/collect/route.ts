@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
 
     // ① ja 記事を先に保存（画像・翻訳より前）。これで以降の処理が遅延/失敗しても記事は残る。
     //    ko/en は null のまま → 後追いの migrate-translations（collect.yml で直後に同 run 実行）が埋める。
-    const { data: inserted, error: insertError } = await supabase.from('articles').insert({
+    const baseRow = {
       title_ja: generated.title_ja || item.title,
       content_ja: generated.content_ja,
       summary_ja: generated.summary_ja || null,
@@ -98,7 +98,20 @@ export async function POST(req: NextRequest) {
       video_url: generated.video_url ?? null,
       hashtags_ja: generated.hashtags_ja?.length ? generated.hashtags_ja : null,
       published_at: item.publishedAt,
-    }).select('id').single();
+    };
+    // editor_take_ja 列が未追加でも記事を失わないよう、失敗時は同列を外して再挿入する。
+    let { data: inserted, error: insertError } = await supabase
+      .from('articles')
+      .insert({ ...baseRow, editor_take_ja: generated.editor_take_ja || null })
+      .select('id')
+      .single();
+    if (insertError) {
+      ({ data: inserted, error: insertError } = await supabase
+        .from('articles')
+        .insert(baseRow)
+        .select('id')
+        .single());
+    }
 
     if (insertError || !inserted?.id) {
       results.errors.push(`DB insert failed: ${item.url} — ${insertError?.message ?? 'no id'}`);

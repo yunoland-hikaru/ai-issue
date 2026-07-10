@@ -16,6 +16,9 @@ export interface Article {
   content_ja?: string;
   content_ko?: string;
   content_en?: string;
+  editor_take_ja?: string;
+  editor_take_ko?: string;
+  editor_take_en?: string;
   category: ArticleCategory;
   source_url: string;
   source_name: string;

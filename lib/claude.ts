@@ -17,6 +17,7 @@ export interface GeneratedArticle {
   title_ja: string;
   content_ja: string;
   summary_ja: string;
+  editor_take_ja: string;
   image_keywords: string | null;
   image_prompt: string | null;
   company_domain: string | null;
@@ -29,7 +30,7 @@ export interface GeneratedArticle {
 export async function generateArticle(title: string, content: string): Promise<GeneratedArticle> {
   const message = await anthropic.messages.create({
     model: 'claude-sonnet-4-6',
-    max_tokens: 6144,
+    max_tokens: 7168,
     system: `あなたはAIニュースメディア「AI issue」の編集者です。提供された原文から「事実(ファクト)」だけを抽出し、原文の文体・構成・言い回しを一切なぞらず、AI issue独自の文章で完全に書き直します。原文とは表現が大きく異なる、独立した著作物にすることが目的です。
 
 【基本方針】
@@ -73,6 +74,7 @@ export async function generateArticle(title: string, content: string): Promise<G
   - 構成：①結論（何が起きたか）→ ②背景・文脈（どんな経緯・流れの中での出来事か、関連する状況）→ ③詳細（確認できた事実の具体）→ ④意味づけ（なぜ重要か／読者・利用者・業界にとって何を意味するか／今後どこに注目すべきか）。②と④は単なる事実の繰り返しにならないよう、事実に解釈を一段加えて独自の価値を出す
   - ②背景・文脈と④意味づけでは、確認できた事実とAI分野の一般的な前提知識から無理なく導ける範囲で書き、未確認の具体的数値・固有名詞・予測値は作らない。「〜と位置づけられる」「〜という見方ができる」など断定を避けた控えめな表現にする
 - summary_ja: リード文として「誰が・何を・いつ・どこで・なぜ」を1〜2文で（カード表示用、HTMLタグなしのプレーンテキスト）
+- editor_take_ja: 「AI issue編集部の視点」として、記事末尾に添える編集部の解説コメントを2〜3文（120〜220字）で書く。本文の単なる要約・繰り返しにせず、記事全体を踏まえた一段上の視点＝「なぜ今この動きが重要か」「読者・業界が次に何へ注目すべきか」を、記者の解説として提示する。確認できた事実とAI分野で一般に知られた前提から無理なく導ける範囲にとどめ、未確認の具体的数値・固有名詞・予測値は作らない。断定を避け「〜と位置づけられる」「〜という見方ができる」等の控えめな表現にする。プレーンテキスト（HTMLタグなし）。「編集部」等の主語は書かず本文だけを返す
 - image_keywords: 無料ストック写真検索用の一般的な英語キーワード（2〜3語）
   - 記事テーマを表す一般語（例: "artificial intelligence", "data center", "semiconductor chip"）
   - 実在の企業名・人名・ブランド名は使わない
@@ -98,6 +100,7 @@ JSON形式のみで返してください（他のテキスト不要）：
   "title_ja": "日本語のタイトル",
   "content_ja": "<p>段落1</p><p>段落2</p>...",
   "summary_ja": "3〜4文のプレーンテキスト要約",
+  "editor_take_ja": "編集部の視点（2〜3文・プレーンテキスト）",
   "image_keywords": "english stock photo keywords",
   "image_prompt": "English prompt: abstract conceptual editorial illustration of the topic, no real people, no logos, no text",
   "company_domain": "openai.com or null",
@@ -114,6 +117,7 @@ JSON形式のみで返してください（他のテキスト不要）：
     title_ja: '',
     content_ja: '',
     summary_ja: '',
+    editor_take_ja: '',
     image_keywords: null,
     image_prompt: null,
     company_domain: null,
@@ -152,6 +156,39 @@ JSON形式のみで返してください：
   return parseJson<{ ja: string[]; ko: string[]; en: string[] }>(text, { ja: [], ko: [], en: [] });
 }
 
+// 既存記事の「AI issue編集部の視点」だけを生成（ja/ko/en同時、本文は変更しない）。バックフィル用。
+// editor_take が未生成の過去記事に、記者の解説コメントを後追いで付与する。
+export async function generateEditorTake(
+  titleJa: string,
+  summaryJa: string,
+  contentJa: string,
+): Promise<{ ja: string; ko: string; en: string }> {
+  const message = await anthropic.messages.create({
+    model: 'claude-haiku-4-5-20251001',
+    max_tokens: 1024,
+    messages: [
+      {
+        role: 'user',
+        content: `次のAIニュース記事に添える「AI issue編集部の視点」を、日本語・韓国語・英語で書いてください。
+- 記事全体を踏まえた編集部の解説コメント。各言語2〜3文（日本語120〜220字相当）。
+- 本文の単なる要約・繰り返しにせず、「なぜ今この動きが重要か」「読者・業界が次に何へ注目すべきか」という一段上の視点を提示する。
+- 確認できた事実とAI分野で一般に知られた前提から導ける範囲にとどめ、未確認の具体的数値・固有名詞・予測値は作らない。断定を避け「〜と位置づけられる」「〜という見方ができる」等の控えめな表現にする。
+- プレーンテキスト（HTMLタグなし）。「編集部」等の主語は書かず本文だけを返す。
+- 韓国語は企業名・製品名・サービス名・モデル名などの固有名詞をラテン文字のまま残す（ハングル音訳しない）。日本語の文字（かな・漢字）を韓国語訳・英語訳に残さない。
+
+タイトル: ${titleJa}
+要約: ${summaryJa}
+本文: ${contentJa.slice(0, 3000)}
+
+JSON形式のみで返してください：
+{"ja":"...","ko":"...","en":"..."}`,
+      },
+    ],
+  });
+  const text = message.content[0].type === 'text' ? message.content[0].text : '';
+  return parseJson<{ ja: string; ko: string; en: string }>(text, { ja: '', ko: '', en: '' });
+}
+
 export interface ArticleTranslation {
   title_ko: string;
   title_en: string;
@@ -159,6 +196,8 @@ export interface ArticleTranslation {
   summary_en: string;
   content_ko: string;
   content_en: string;
+  editor_take_ko: string;
+  editor_take_en: string;
   hashtags_ko: string[];
   hashtags_en: string[];
 }
@@ -168,7 +207,7 @@ export interface ArticleTranslation {
 // >0 は「訳し漏れ」を意味する（例: 韓国語に「研究」「開発」等の漢字が残る）。
 const JP_RESIDUE_RE = /[぀-ヿ一-鿿]/g;
 function jpResidueCount(t: ArticleTranslation): number {
-  return [t.title_ko, t.summary_ko, t.content_ko, t.title_en, t.summary_en, t.content_en]
+  return [t.title_ko, t.summary_ko, t.content_ko, t.editor_take_ko, t.title_en, t.summary_en, t.content_en, t.editor_take_en]
     .reduce((n, s) => n + ((s || '').match(JP_RESIDUE_RE)?.length ?? 0), 0);
 }
 
@@ -190,15 +229,16 @@ export async function translateArticle(
   summaryJa: string,
   contentJa: string,
   hashtagsJa: string[] = [],
-  opts: { retryOnResidue?: boolean } = {},
+  opts: { retryOnResidue?: boolean; editorTakeJa?: string } = {},
 ): Promise<ArticleTranslation> {
-  const result = await runTranslation(titleJa, summaryJa, contentJa, hashtagsJa, false);
+  const editorTakeJa = opts.editorTakeJa ?? '';
+  const result = await runTranslation(titleJa, summaryJa, contentJa, hashtagsJa, editorTakeJa, false);
   if (!opts.retryOnResidue) return result; // 高速パス: 再試行しない（後追いで補正）
   const empty = !result.content_ko && !result.content_en; // JSON解析失敗（崩れた出力）
   // 訳し漏れ無し かつ 中身あり ならそのまま採用。
   if (!empty && jpResidueCount(result) === 0) return result;
   // 日本語が残った or 解析失敗で空 → 強い注意を付けて1回だけ再翻訳。
-  const retry = await runTranslation(titleJa, summaryJa, contentJa, hashtagsJa, true);
+  const retry = await runTranslation(titleJa, summaryJa, contentJa, hashtagsJa, editorTakeJa, true);
   const retryEmpty = !retry.content_ko && !retry.content_en;
   if (retryEmpty) return result;        // 再試行も空なら最初の結果（壊さない）
   if (empty) return retry;              // 最初が空・再試行は中身あり → 再試行を採用
@@ -210,6 +250,7 @@ async function runTranslation(
   summaryJa: string,
   contentJa: string,
   hashtagsJa: string[],
+  editorTakeJa: string,
   strict: boolean,
 ): Promise<ArticleTranslation> {
   const strictNote = strict
@@ -231,7 +272,10 @@ hashtags は各言語のハッシュタグ語に変換（#は付けない、空�
 タイトル: ${titleJa}
 要約: ${summaryJa}
 本文: ${contentJa}
+編集部の視点: ${editorTakeJa}
 ハッシュタグ(ja): ${JSON.stringify(hashtagsJa)}
+
+「編集部の視点」(editor_take)はプレーンテキスト（HTMLタグなし）のまま同じルールで翻訳する。空文字なら空文字を返す。
 
 JSON形式のみで返してください（他のテキスト不要）：
 {
@@ -241,6 +285,8 @@ JSON形式のみで返してください（他のテキスト不要）：
   "summary_en": "...",
   "content_ko": "<p>...</p>",
   "content_en": "<p>...</p>",
+  "editor_take_ko": "...",
+  "editor_take_en": "...",
   "hashtags_ko": ["..."],
   "hashtags_en": ["..."]
 }`,
@@ -256,6 +302,8 @@ JSON形式のみで返してください（他のテキスト不要）：
     summary_en: '',
     content_ko: '',
     content_en: '',
+    editor_take_ko: '',
+    editor_take_en: '',
     hashtags_ko: [],
     hashtags_en: [],
   });

@@ -65,7 +65,7 @@ export async function POST() {
       // 韓国語・英語へ翻訳（失敗しても日本語本文は保存する）
       let translation = null;
       try {
-        translation = await translateArticle(article.title_ja, generated.summary_ja, generated.content_ja, generated.hashtags_ja);
+        translation = await translateArticle(article.title_ja, generated.summary_ja, generated.content_ja, generated.hashtags_ja, { editorTakeJa: generated.editor_take_ja });
       } catch (e) {
         results.errors.push(`Translate failed: ${article.id} — ${String(e)}`);
       }
@@ -76,6 +76,9 @@ export async function POST() {
           content_ja: generated.content_ja,
           content_ko: translation?.content_ko || null,
           content_en: translation?.content_en || null,
+          editor_take_ja: generated.editor_take_ja || null,
+          editor_take_ko: translation?.editor_take_ko || null,
+          editor_take_en: translation?.editor_take_en || null,
           summary_ja: generated.summary_ja || article.summary_ja || null,
           summary_ko: translation?.summary_ko || null,
           summary_en: translation?.summary_en || null,

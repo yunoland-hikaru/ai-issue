@@ -80,6 +80,8 @@ export default function ArticleView({ initialArticle }: { initialArticle: Articl
   const title = (lang === 'ko' ? article.title_ko : lang === 'en' ? article.title_en : null) ?? article.title_ja;
   const content = (lang === 'ko' ? article.content_ko : lang === 'en' ? article.content_en : null) ?? article.content_ja;
   const summary = (lang === 'ko' ? article.summary_ko : lang === 'en' ? article.summary_en : null) ?? article.summary_ja;
+  const editorTake = (lang === 'ko' ? article.editor_take_ko : lang === 'en' ? article.editor_take_en : null) ?? article.editor_take_ja ?? '';
+  const editorTakeLabel = lang === 'ko' ? 'AI issue 편집부의 시각' : lang === 'en' ? "AI issue Editor's Take" : 'AI issue 編集部の視点';
   const hashtags = ((lang === 'ko' ? article.hashtags_ko : lang === 'en' ? article.hashtags_en : null) ?? article.hashtags_ja) ?? [];
   const heroImage = article.image_url ?? null;   // 上部ヒーロー: ストック/AI画像
   const logo = article.logo_url ?? null;          // タイトル横バッジ: 企業ロゴ
@@ -192,6 +194,22 @@ export default function ArticleView({ initialArticle }: { initialArticle: Articl
             style={{ color: 'var(--text-2)' }}
             dangerouslySetInnerHTML={{ __html: content }}
           />
+        )}
+
+        {/* AI issue 編集部の視点 — 事実だけの要約に、編集部の独自解説を一段加える（独自価値・E-E-A-T） */}
+        {editorTake && (
+          <aside
+            className="rounded-2xl p-5 sm:p-6 mb-8"
+            style={{ background: 'var(--input-bg)', borderLeft: '4px solid var(--accent)' }}
+          >
+            <div className="flex items-center gap-2 mb-2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+              <span className="text-sm font-bold tracking-wide" style={{ color: 'var(--accent)' }}>{editorTakeLabel}</span>
+            </div>
+            <p className="text-base leading-relaxed" style={{ color: 'var(--text-2)' }}>{editorTake}</p>
+          </aside>
         )}
 
         {/* Hashtags（記事の重要キーワード） */}

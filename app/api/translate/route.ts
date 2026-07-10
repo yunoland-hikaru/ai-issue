@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
   const supabase = getServiceClient();
   const { data: article, error } = await supabase
     .from('articles')
-    .select('id, title_ja, summary_ja, content_ja')
+    .select('id, title_ja, summary_ja, content_ja, editor_take_ja')
     .eq('id', articleId)
     .single();
 
@@ -24,6 +24,8 @@ export async function POST(req: NextRequest) {
     article.title_ja,
     article.summary_ja ?? '',
     article.content_ja ?? '',
+    [],
+    { editorTakeJa: article.editor_take_ja ?? '' },
   );
 
   await supabase.from('articles').update(translations).eq('id', articleId);

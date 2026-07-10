@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
   // ※ content_ko で絞ると「タイトルに日本語が残るが本文がnull」の記事を取りこぼすため content_ja 基準にする。
   const { data: candidates, error } = await supabase
     .from('articles')
-    .select('id, title_ja, summary_ja, content_ja, hashtags_ja, title_ko, summary_ko, content_ko, title_en, summary_en, content_en')
+    .select('id, title_ja, summary_ja, content_ja, editor_take_ja, hashtags_ja, title_ko, summary_ko, content_ko, editor_take_ko, title_en, summary_en, content_en, editor_take_en')
     .not('content_ja', 'is', null)
     .order('created_at', { ascending: false })
     .limit(200);
@@ -32,7 +32,9 @@ export async function POST(req: NextRequest) {
   // 対象: ①ko/en のいずれかに日本語の文字が残っている、または ②ko/en の本文・タイトルが欠落している記事。
   const needsFix = (a: NonNullable<typeof candidates>[number]) =>
     !a.title_ko || !a.content_ko || !a.title_en || !a.content_en ||
-    hasJpResidue(a.title_ko, a.summary_ko, a.content_ko, a.title_en, a.summary_en, a.content_en);
+    // ja に編集部の視点があるのに ko/en 訳が欠けている場合も対象にする（editor_take のバックフィル）。
+    (!!a.editor_take_ja && (!a.editor_take_ko || !a.editor_take_en)) ||
+    hasJpResidue(a.title_ko, a.summary_ko, a.content_ko, a.editor_take_ko, a.title_en, a.summary_en, a.content_en, a.editor_take_en);
 
   const targets = (candidates ?? []).filter(needsFix).slice(0, limit);
 
@@ -49,7 +51,7 @@ export async function POST(req: NextRequest) {
         article.summary_ja ?? article.title_ja,
         article.content_ja as string,
         article.hashtags_ja ?? [],
-        { retryOnResidue: true }, // 訳し漏れ修正が本業の非同期バックストップなので再試行を有効化
+        { retryOnResidue: true, editorTakeJa: article.editor_take_ja ?? '' }, // 訳し漏れ修正が本業の非同期バックストップなので再試行を有効化
       );
       if (!t.content_ko && !t.content_en) {
         results.errors.push(`Empty translation: ${article.id}`);
@@ -64,6 +66,8 @@ export async function POST(req: NextRequest) {
           summary_en: t.summary_en || article.summary_en,
           content_ko: t.content_ko || article.content_ko,
           content_en: t.content_en || article.content_en,
+          editor_take_ko: article.editor_take_ja ? (t.editor_take_ko || article.editor_take_ko) : article.editor_take_ko,
+          editor_take_en: article.editor_take_ja ? (t.editor_take_en || article.editor_take_en) : article.editor_take_en,
           hashtags_ko: t.hashtags_ko?.length ? t.hashtags_ko : undefined,
           hashtags_en: t.hashtags_en?.length ? t.hashtags_en : undefined,
         })

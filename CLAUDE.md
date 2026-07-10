@@ -19,7 +19,7 @@ AI関連ニュース/新着ツールを自動収集し、記者スタイルの�
 
 `POST /api/collect?source=0..3&limit=1..10`
 1. `fetchRssFeed`（lib/rss.ts、各ソース最大10件）
-2. `generateArticle`（lib/claude.ts）→ title_ja / content_ja / summary_ja / image_keywords / image_prompt / company_domain / video_url / category / hashtags_ja（重要キーワードのハッシュタグ5〜7個、#なし配列）
+2. `generateArticle`（lib/claude.ts）→ title_ja / content_ja / summary_ja / editor_take_ja（記事末尾の「AI issue編集部の視点」＝記者の独自解説2〜3文） / image_keywords / image_prompt / company_domain / video_url / category / hashtags_ja（重要キーワードのハッシュタグ5〜7個、#なし配列）
 3. **ja記事を即 insert**（画像・翻訳より前。created_at = 生成時刻、ロゴ=`logoUrlForDomain`、image_url=null、ko/en=null）。以降が遅延/失敗しても記事は残り、Sonnet生成を無駄にしない。
 4. 画像（best-effort、insert後の UPDATE。著作権クリーン、RSS元画像は使わない）:
    - `searchStockImage`（lib/stock.ts、Pexels、image_keywordsで検索）→ 当たればその写真
@@ -34,6 +34,7 @@ X(Twitter)自動ポスト: 当初は公式API直投稿(`lib/x.ts`)を実装し�
 既存ロゴの一括移行: `POST /api/migrate-logos`（保存済みDDG URL→logo.devに再構築、一回限りの管理用）。
 画像の後追い補完: `POST /api/migrate-images?limit=1..10`（image_url=nullの記事に Pexels→AI で画像だけ保存。Storage upload失敗時の取りこぼし救済用。アップロードは2回リトライ）。
 ハッシュタグの後追い生成: `POST /api/migrate-hashtags?limit=1..20`（hashtags_ja=nullの記事に `generateHashtags`(haiku)で ja/ko/en ハッシュタグだけ保存）。
+編集部の視点の後追い生成: `POST /api/migrate-editor-take?limit=1..20`（editor_take_ja=nullの既存記事に `generateEditorTake`(haiku)で「AI issue編集部の視点」ja/ko/en を一括生成・保存。本文/翻訳/画像は変更しない。AdSense対策で過去記事にも独自解説を付与する用途）。
 翻訳漏れの後追い修正: `POST /api/migrate-translations?limit=1..20`（ko/en訳に日本語の文字＝かな・漢字が残った記事＝`hasJpResidue`で検出を、ja原文から再翻訳して上書き。直近200件を走査し対象をlimit件まで。本文ja・画像等は変更しない。haikuの訳し漏れで韓国語に「研究/開発」等が残りモバイルで横スクロールした事象の救済用）。
 
 ## UI 配置
@@ -53,12 +54,13 @@ X(Twitter)自動ポスト: 当初は公式API直投稿(`lib/x.ts`)を実装し�
 - お問い合わせ（`/contact` → `POST /api/contact`）: 名前・メール・本文。contactsに保存(ベスト)＋Resendで`CONTACT_TO`へ転送(Reply-To=問い合わせ者)。管理者アドレスはenvのみで非公開。
 - サービス紹介（`/about` → `app/[lang]/about/page.tsx`）: ja/ko/en。LegalPage+LegalContentで描画（内容は同ファイル内）。フッターにリンク。
 - SEO/AdSense: `app/robots.ts`（/robots.txt, sitemap参照）, `app/sitemap.ts`（**ロケール別URL（/ja /ko /en）×（静的ルート+articles）＋各エントリに hreflang alternates**、revalidate 1h）, `app/[lang]/layout.tsx`に metadataBase/OpenGraph（既定値）。各ページは`generateMetadata`で canonical/hreflang/OG を個別出力。AdSenseローダーは**生<script>をheadに**（next/scriptはpreloadのみでcrawler検出不可だった）。
-- 記事詳細（`app/[lang]/news/[id]/page.tsx`）: **サーバーコンポーネント**。`generateMetadata`で記事別 title/description（summary活用）/canonical/hreflang/OpenGraph（image_url, type=article）/Twitterカード（画像ありで`summary_large_image`）を出力 + `NewsArticle`のJSON-LD(`<script type=application/ld+json>`)を描画。UI/インタラクション（言語切替・閲覧数+1・関連記事取得）は`ArticleView.tsx`(client)に分離。開くと`/api/view`で閲覧数+1。上部にヒーロー画像（image_url）、メタ行に [カテゴリ][ロゴ+社名バッジ][時刻]、本文はそのまま流す。**関連記事は同カテゴリの実記事のみ（無ければセクション非表示。ダミーは出さない）**。
+- 記事詳細（`app/[lang]/news/[id]/page.tsx`）: **サーバーコンポーネント**。`generateMetadata`で記事別 title/description（summary活用）/canonical/hreflang/OpenGraph（image_url, type=article）/Twitterカード（画像ありで`summary_large_image`）を出力 + `NewsArticle`のJSON-LD(`<script type=application/ld+json>`)を描画。UI/インタラクション（言語切替・閲覧数+1・関連記事取得）は`ArticleView.tsx`(client)に分離。開くと`/api/view`で閲覧数+1。上部にヒーロー画像（image_url）、メタ行に [カテゴリ][ロゴ+社名バッジ][時刻]、本文はそのまま流す。本文の直後に**「AI issue編集部の視点」ブロック**（`<aside>`、アクセント枠、editor_take_ja/ko/en）を表示（editor_takeがある記事のみ）。**関連記事は同カテゴリの実記事のみ（無ければセクション非表示。ダミーは出さない）**。
 
 ## 重要な実装判断・注意点（ハマりどころ）
 
-- 記事は**原文の事実(ファクト)だけ抽出→AI issue独自文体で新規作成した独立著作物**（原文の文体・構成をなぞらない=著作権配慮）。文体は**中立・簡潔・逆ピラミッド・過張/推測表現禁止**＋**「やさしく・読みやすく」最優先**（仕様書/論文調にせず専門用語・数値の意味を噛み砕いて説明。接続詞で文を自然につなぎ細切れにしない、1文40〜60字、本文6〜7段落1400〜2000字）（`lib/claude.ts`のsystemプロンプトに「AI issue 文体ガイドライン」を内蔵。原本は `C:\work\ai-issue-style-guide.md`、リポ外）。タイトルは20〜25字目安・必ず30字以内。事実/数値/引用は捏造禁止。max_tokens 生成6144/翻訳12000。
+- 記事は**原文の事実(ファクト)だけ抽出→AI issue独自文体で新規作成した独立著作物**（原文の文体・構成をなぞらない=著作権配慮）。文体は**中立・簡潔・逆ピラミッド・過張/推測表現禁止**＋**「やさしく・読みやすく」最優先**（仕様書/論文調にせず専門用語・数値の意味を噛み砕いて説明。接続詞で文を自然につなぎ細切れにしない、1文40〜60字、本文6〜7段落1400〜2000字）（`lib/claude.ts`のsystemプロンプトに「AI issue 文体ガイドライン」を内蔵。原本は `C:\work\ai-issue-style-guide.md`、リポ外）。タイトルは20〜25字目安・必ず30字以内。事実/数値/引用は捏造禁止。max_tokens 生成7168/翻訳12000。
   - **本文は単なる事実要約で終わらせず「背景・文脈」＋「意味づけ（なぜ重要か）」を必須化**（構成: 結論→背景・文脈→詳細→意味づけ）。AdSense「low value/scaled content」対策＝記事ごとの独自価値を高めるため。ただし具体的な数値・固有名詞・発言は原文で確認できたものだけ（背景/意味づけはAI分野の一般前提と事実から導ける範囲・控えめな表現に限定、未確認の数値・予測値は作らない）。
+  - **編集部の視点（editor_take）**: 本文とは別に「AI issue編集部の視点」を2〜3文で生成し、記事末尾に視覚的に区別したブロック(`ArticleView.tsx`の`<aside>`、アクセント枠)で表示する。記者の独自解説（なぜ今重要か／次に何へ注目すべきか）を添えて記事ごとの独自価値・E-E-A-T を高める（AdSense「価値の低いコンテンツ」判定への対処）。事実から導ける範囲に限定し未確認の数値・予測値は作らない点は本文と同じ。ja=Sonnet(generateArticle)で生成→ko/en=migrate-translationsが翻訳。既存記事は`migrate-editor-take`で後追い付与。
 - 自社の独立著作物という立場を明確化: **原文出典は記事ページに表示しない**（source_url はDB保存=重複判定用のみ）。記事末尾の著作権表記(`ArticleView.tsx` creditNote)と `/editorial` は「AI issueが事実から独自作成した著作物・無断転載/再配布/AI学習利用を禁止」と強気に明記（旧「原文出典を確認」表記は廃止）。
 - 翻訳の固有名詞: **韓国語訳は企業/製品/サービス/モデル名をラテン文字のまま残す**（Microsoft/Copilot/DeepSeek/OpenAI等。ハングル音訳しない）。一般名詞(인공지능/반도체等)はハングル。日本語文字を残さないルールは継続(`lib/claude.ts` translateArticle)。
 - 言語切替で新着が出ない問題への対処: `LangContext` の setLang で `router.push` 後に **`router.refresh()`** を呼び、クライアントRouter Cacheの古いロケールRSCを破棄して最新を取り直す。
@@ -85,6 +87,12 @@ X(Twitter)自動ポスト: 当初は公式API直投稿(`lib/x.ts`)を実装し�
 ALTER TABLE articles ADD COLUMN IF NOT EXISTS content_ja text;
 ALTER TABLE articles ADD COLUMN IF NOT EXISTS content_ko text;
 ALTER TABLE articles ADD COLUMN IF NOT EXISTS content_en text;
+ALTER TABLE articles ADD COLUMN IF NOT EXISTS editor_take_ja text;
+ALTER TABLE articles ADD COLUMN IF NOT EXISTS editor_take_ko text;
+ALTER TABLE articles ADD COLUMN IF NOT EXISTS editor_take_en text;
+-- ↑ editor_take: 記事末尾の「AI issue編集部の視点」(記者の独自解説2〜3文、言語別)。AdSense「価値の低いコンテンツ」対策＝記事ごとの独自価値/E-E-A-T向上のため。
+--   collectがeditor_take_jaを保存(列が無ければ外して再挿入するので未追加でもcollectは落ちない)→ migrate-translationsがko/enを埋める。
+--   既存記事は POST /api/migrate-editor-take?limit=1..20 (generateEditorTakeでja/ko/en一括生成)で後追い付与。
 ALTER TABLE articles ADD COLUMN IF NOT EXISTS image_url text;
 ALTER TABLE articles ADD COLUMN IF NOT EXISTS logo_url text;
 ALTER TABLE articles ADD COLUMN IF NOT EXISTS video_url text;
