@@ -1,7 +1,12 @@
 import Parser from 'rss-parser';
 
 const parser = new Parser({
-  headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AIissueBot/1.0; +https://ai-issue.com)' },
+  headers: {
+    'User-Agent': 'Mozilla/5.0 (compatible; AIissueBot/1.0; +https://ai-issue.com)',
+    // InfoQ(feed.infoq.com)などはAcceptで厳格にコンテンツネゴシエーションし、
+    // XMLを許可しないAcceptだと 406 Not Acceptable を返す。RSS/Atom/XMLを明示する。
+    Accept: 'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5',
+  },
   customFields: {
     item: ['media:content', 'media:thumbnail', 'enclosure'],
   },
