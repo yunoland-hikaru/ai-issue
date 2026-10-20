@@ -47,7 +47,14 @@ export async function POST(req: NextRequest) {
   try {
     items = await fetchRssFeed(source);
   } catch (e) {
-    return NextResponse.json({ error: `RSS fetch failed: ${String(e)}` }, { status: 500 });
+    // RSSフェッチ失敗(ソース側の 429/5xx/タイムアウト等)は外部要因の一時的エラー。
+    // 500 を返すと GitHub Actions が即「失敗」扱いし、失敗メールのノイズになる。
+    // 代わりに HTTP 200 + fetch_failed:true で返し、ワークフロー側で「別ソースへ再試行／
+    // 全滅時はソフトスキップ」を判定できるようにする（collect.yml 参照）。
+    return NextResponse.json(
+      { source: source.name, collected: 0, skipped: 0, errors: [`RSS fetch failed: ${String(e)}`], fetch_failed: true },
+      { status: 200 },
+    );
   }
 
   // 直近記事で使ったストック写真IDを集めて重複画像を避ける（image_source_id列が無ければ無視）。

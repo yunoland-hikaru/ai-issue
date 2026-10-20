@@ -35,47 +35,88 @@ jobs:
             echo "force=true → skip probability & delay, collect now"
           fi
 
-          # ランダムなソースから1本（0=TechCrunch,1=VentureBeat,2=The Decoder,3=Synced,4=AI Business,5=InfoQ）
-          SOURCE=$((RANDOM % 6))
-          echo "→ collecting source=$SOURCE"
+          # ランダムな開始ソースから1本（0=TechCrunch,1=VentureBeat,2=The Decoder,3=Synced,4=AI Business,5=InfoQ）。
+          # 1つのソースが RSS フェッチに失敗（429/5xx/タイムアウト＝外部要因の一時エラー）したら、
+          # 別ソースへ順にフォールバックして収集成功率を上げる。全ソースが一時エラーのときだけ
+          # スロットをソフトスキップ（失敗扱いにせず、失敗メールのノイズを出さない）。
+          NUM_SOURCES=6
+          MAX_TRIES=3
+          START=$((RANDOM % NUM_SOURCES))
 
-          # レスポンス本文とHTTPコードを両方取得（無言失敗を防ぐ）
-          RESPONSE=$(curl -sS --max-time 180 -w $'\n%{http_code}' \
-            -X POST "https://ai-issue.vercel.app/api/collect?source=$SOURCE&limit=1")
-          HTTP_CODE=$(printf '%s' "$RESPONSE" | tail -n1)
-          BODY=$(printf '%s' "$RESPONSE" | sed '$d')
-          echo "HTTP $HTTP_CODE"
-          echo "$BODY"
+          done_ok="false"       # 収集成功 or 新着なし(重複スキップ)＝正常終了
+          transient_only="true" # これまで試した全ソースが RSS フェッチ一時エラーだったか
 
-          # 1) HTTPエラーは即失敗
-          if [ "$HTTP_CODE" != "200" ]; then
-            echo "::error::collect returned HTTP $HTTP_CODE"
+          for i in $(seq 0 $((MAX_TRIES - 1))); do
+            SOURCE=$(( (START + i) % NUM_SOURCES ))
+            echo "→ collecting source=$SOURCE (try $((i + 1))/$MAX_TRIES)"
+
+            # レスポンス本文とHTTPコードを両方取得（無言失敗を防ぐ）
+            RESPONSE=$(curl -sS --max-time 180 -w $'\n%{http_code}' \
+              -X POST "https://ai-issue.vercel.app/api/collect?source=$SOURCE&limit=1")
+            HTTP_CODE=$(printf '%s' "$RESPONSE" | tail -n1)
+            BODY=$(printf '%s' "$RESPONSE" | sed '$d')
+            echo "HTTP $HTTP_CODE"
+            echo "$BODY"
+
+            # HTTPレベルのエラー（通常は起きない想定）は一時的とみなし次のソースへ
+            if [ "$HTTP_CODE" != "200" ]; then
+              echo "::warning::collect returned HTTP $HTTP_CODE (source=$SOURCE) — trying next source"
+              continue
+            fi
+
+            FETCH_FAILED=$(printf '%s' "$BODY" | jq -r '.fetch_failed // false')
+            COLLECTED=$(printf '%s' "$BODY" | jq -r '.collected // 0')
+            SKIPPED=$(printf '%s'   "$BODY" | jq -r '.skipped // 0')
+            NUM_ERRORS=$(printf '%s' "$BODY" | jq -r '(.errors // []) | length')
+
+            # errors[] があれば内容を表示
+            if [ "$NUM_ERRORS" -gt 0 ]; then
+              echo "::warning::collect reported $NUM_ERRORS error(s):"
+              printf '%s' "$BODY" | jq -r '.errors[]'
+            fi
+
+            # RSSフェッチ失敗（429/5xx/タイムアウト）＝外部要因の一時エラー → 別ソースへ
+            if [ "$FETCH_FAILED" = "true" ]; then
+              echo "RSS fetch failed for source=$SOURCE — trying next source"
+              continue
+            fi
+
+            # ここまで来たら RSS は取得できた（フェッチ成功）
+            transient_only="false"
+
+            # 収集成功＝正常終了
+            if [ "$COLLECTED" -ge 1 ]; then
+              echo "✅ collected $COLLECTED article(s) from source=$SOURCE"
+              done_ok="true"
+              break
+            fi
+
+            # 収集0だが重複スキップあり＝新着なし（正常）
+            if [ "$SKIPPED" -ge 1 ]; then
+              echo "ℹ️ no new article (skipped $SKIPPED duplicate(s)) from source=$SOURCE"
+              done_ok="true"
+              break
+            fi
+
+            # RSSは取れたのに collected0 & skipped0（生成/DB失敗など）＝本当の異常 → 失敗させる
+            echo "::error::collected 0 & skipped 0 despite successful fetch (source=$SOURCE) — see errors above"
             exit 1
-          fi
+          done
 
-          COLLECTED=$(printf '%s' "$BODY" | jq -r '.collected // 0')
-          SKIPPED=$(printf '%s'   "$BODY" | jq -r '.skipped // 0')
-          NUM_ERRORS=$(printf '%s' "$BODY" | jq -r '(.errors // []) | length')
-
-          # 2) errors[] があれば内容を表示
-          if [ "$NUM_ERRORS" -gt 0 ]; then
-            echo "::warning::collect reported $NUM_ERRORS error(s):"
-            printf '%s' "$BODY" | jq -r '.errors[]'
-          fi
-
-          # 3) 1本も収集できず、重複スキップもない＝実質失敗
-          if [ "$COLLECTED" -lt 1 ] && [ "$SKIPPED" -lt 1 ]; then
-            echo "::error::collected 0 articles and skipped 0 (nothing happened — see errors above)"
-            exit 1
-          fi
-
-          # 4) 収集0だが重複スキップあり＝新着なし（正常）
-          if [ "$COLLECTED" -lt 1 ]; then
-            echo "ℹ️ no new article (skipped $SKIPPED duplicate(s))"
+          # 正常終了（収集 or 新着なし）
+          if [ "$done_ok" = "true" ]; then
             exit 0
           fi
 
-          echo "✅ collected $COLLECTED article(s)"
+          # 全試行が RSS フェッチの一時エラー → 失敗にせずソフトスキップ（失敗メールを出さない）
+          if [ "$transient_only" = "true" ]; then
+            echo "::warning::all $MAX_TRIES source(s) had transient RSS fetch errors — soft-skipping this slot"
+            exit 0
+          fi
+
+          # 保険（通常ここには来ない。本当の異常は上で exit 1 済み）
+          echo "::error::collection failed after $MAX_TRIES tries"
+          exit 1
 
       # 翻訳の後追い（ko/en）。
       # collect は 60秒(Vercel Hobby)に収めるため翻訳を行わず ja のみ保存する。ko/en は
