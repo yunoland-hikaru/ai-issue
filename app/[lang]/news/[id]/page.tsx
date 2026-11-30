@@ -75,8 +75,10 @@ export default async function ArticlePage({ params }: { params: Promise<{ lang: 
   if (!isLocale(lang)) notFound();
   const article = await getArticle(id);
 
-  // Supabase未設定など完全に見つからない場合のみダミーで描画（本番では発生しない）。
-  const resolved = article ?? dummyArticles[0];
+  // 記事が見つからない（削除済み・不正なID等）場合は実際の404を返す。
+  // 以前はダミー記事で描画していたが、存在しないURLがダミー本文を200で返す
+  // soft-404 になり「ダミーは出さない」方針にも反するため notFound() に変更。
+  if (!article) notFound();
 
   // 構造化データ（NewsArticle）— 検索のリッチ結果/Google Newsに有利。
   const jsonLd = article
@@ -132,7 +134,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ lang: 
           dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumb) }}
         />
       )}
-      <ArticleView initialArticle={resolved} />
+      <ArticleView initialArticle={article} />
     </>
   );
 }
