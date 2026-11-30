@@ -90,6 +90,18 @@ export async function POST(req: NextRequest) {
       continue;
     }
 
+    // 生成結果の健全性チェック: タイトルが空 or 本文が極端に短い＝生成失敗（空/壊れたレスポンス）。
+    // この場合は insert しない。generateArticle が throw せず空オブジェクトを返すと、
+    // title_ja が英語RSS原題にフォールバックし本文空のまま挿入される不具合があった
+    // （thin/empty ページ＝AdSense「価値の低いコンテンツ」判定の原因）。ここで弾いて次のRSS記事へ進む。
+    const bodyText = (generated.content_ja || '').replace(/<[^>]+>/g, '').trim();
+    if (!generated.title_ja?.trim() || bodyText.length < 300) {
+      results.errors.push(
+        `Skipped invalid generation (title:${generated.title_ja?.trim() ? 'ok' : 'EMPTY'}, body:${bodyText.length} chars): ${item.title}`,
+      );
+      continue;
+    }
+
     // ① ja 記事を先に保存（画像・翻訳より前）。これで以降の処理が遅延/失敗しても記事は残る。
     //    ko/en は null のまま → 後追いの migrate-translations（collect.yml で直後に同 run 実行）が埋める。
     const baseRow = {
