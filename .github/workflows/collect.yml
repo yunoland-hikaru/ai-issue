@@ -21,10 +21,14 @@ jobs:
           # トリガー元はスケジュール or 外部cron(cron-job.org)からのworkflow_dispatch。
           # どちらも 85%確率で1本（force=true のときだけ必ず収集 = 手動テスト用）。
           # 1日12スロット(2時間毎) × 採用率85% ≒ 1日10本前後。
+          # 【収集確率】平常値は 85（12スロット×2時間毎 × 85% ≒ 10本/日）。
+          # ★AdSense 再審査期間中は scaled-content シグナルを下げるため一時的に 25（≒3本/日）へ絞っている。
+          #   既存 ~975本があるのでサイトが寂しくなることはない。審査に通ったら必ず 85 に戻すこと。
+          COLLECT_PCT=25
           FORCE="${{ github.event.inputs.force }}"
           if [ "$FORCE" != "true" ]; then
-            if [ $((RANDOM % 100)) -ge 85 ]; then
-              echo "Skip this slot"
+            if [ $((RANDOM % 100)) -ge "$COLLECT_PCT" ]; then
+              echo "Skip this slot (collect probability ${COLLECT_PCT}%)"
               exit 0
             fi
             # 0〜10分のランダム遅延で created_at を自然に散らす
